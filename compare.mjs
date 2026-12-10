@@ -3,11 +3,12 @@ import { createReadStream } from 'node:fs';
 import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
-async function inventory(root) {
+async function inventory(root, required) {
   const entries = new Map();
   async function visit(directory) {
     for (const item of await readdir(path.join(root, directory), { withFileTypes: true })) {
       const name = path.posix.join(directory, item.name);
+      if (required && !required.has(name)) continue;
       const kind = item.isDirectory() ? 'directory' : item.isFile() ? 'file' : 'unsupported';
       entries.set(name, kind);
       if (item.isDirectory()) await visit(name);
@@ -23,10 +24,11 @@ async function digest(file) {
   return hash.digest('hex');
 }
 
-async function compare(source, target) {
+async function compare(source, target, allowExtra) {
   const left = await realpath(source), right = await realpath(target);
   if (!path.relative(left, right)) throw Error('Choose two different directories.');
-  const original = await inventory(left), copy = await inventory(right);
+  const original = await inventory(left);
+  const copy = await inventory(right, allowExtra ? original : undefined);
   const differences = [];
   let verifiedFiles = 0;
   for (const name of [...new Set([...original.keys(), ...copy.keys()])].sort()) {
@@ -48,10 +50,12 @@ async function compare(source, target) {
 }
 const args = process.argv.slice(2);
 try {
-  if (args.length === 1 && args[0] === '--help') console.log('node compare.mjs SOURCE_FOLDER COPY_FOLDER');
+  if (args.length === 1 && args[0] === '--help') console.log('node compare.mjs [--allow-extra] SOURCE_FOLDER COPY_FOLDER');
   else {
-    if (args.length !== 2) throw Error('Expected SOURCE_FOLDER COPY_FOLDER. See --help.');
-    const report = await compare(...args);
+    const allowExtra = args.length === 3 && args[0] === '--allow-extra';
+    const folders = allowExtra ? args.slice(1) : args;
+    if (folders.length !== 2) throw Error('Expected SOURCE_FOLDER COPY_FOLDER. See --help.');
+    const report = await compare(folders[0], folders[1], allowExtra);
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.differences.length ? 1 : 0;
   }
